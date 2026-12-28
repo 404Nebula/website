@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Song Genre Finder — Set up two-factor authentication</title>
+  <meta name="description" content="Set up an authenticator app for your account before you use Song Genre Finder." />
+  <script src="/theme.js"></script>
+  <link rel="stylesheet" href="/styles.css" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='16' fill='%236d5dfc'/%3E%3Cpath d='M20 7v12.5a3.5 3.5 0 1 1-2-3.16V10.4l-6 1.5v9.6a3.5 3.5 0 1 1-2-3.16V9.5L20 7z' fill='white'/%3E%3C/svg%3E" />
+</head>
+<body>
+  <div class="bg-glow" aria-hidden="true"></div>
+
+  <header class="site-header">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M9 18V5l12-2v13" />
+          <circle cx="6" cy="18" r="3" />
+          <circle cx="18" cy="16" r="3" />
+        </svg>
+      </span>
+      <span class="brand-name">Song Genre Finder</span>
+    </div>
+  </header>
+
+  <main>
+    <section class="auth-layout">
+      <div class="auth-intro">
+        <h1>Set up two-factor authentication</h1>
+        <p class="hero-sub">Your account needs an authenticator app before you can use the site. This keeps your account and your saved searches safe.</p>
+        <ul class="feature-list">
+          <li>Use Google Authenticator or Microsoft Authenticator.</li>
+          <li>Scan the QR code once with your phone.</li>
+          <li>Enter the 6-digit code from the app to finish.</li>
+        </ul>
+      </div>
+
+      <div class="auth-card setup-card">
+        <h2 class="setup-title">Scan the QR code</h2>
+        <p id="setup-loading" class="panel-sub">Making your QR code…</p>
+
+        <div id="setup-card" hidden>
+          <ol class="setup-steps">
+            <li>Open Google Authenticator or Microsoft Authenticator on your phone.</li>
+            <li>Add an account for “Song Genre Finder” with the QR code.</li>
+            <li>Enter the 6-digit code from the app below.</li>
+          </ol>
+
+          <img id="setup-qr" class="qr-img" alt="QR code for your authenticator app" />
+
+          <p class="panel-sub">Can not scan? Enter this key in the app:</p>
+          <code id="setup-key" class="secret-key"></code>
+          <a id="setup-link" class="text-link small-link" href="#">Open in authenticator app</a>
+
+          <form id="setup-form" class="stack" novalidate>
+            <div class="field">
+              <label for="setup-code">Code from the app</label>
+              <input id="setup-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="6-digit code" required />
+            </div>
+            <button id="setup-submit" class="primary-btn full-btn" type="submit">Confirm and continue</button>
+          </form>
+        </div>
+
+        <div id="setup-error" class="form-error" role="alert" hidden></div>
+        <button id="setup-retry" class="primary-btn full-btn" type="button" hidden>Try again</button>
+        <button id="setup-logout" class="ghost-btn" type="button">Log out</button>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <p>Song data from the Apple Music catalogue via the iTunes Search API. Genre charts and previews from Deezer. Previews are 30-second clips.</p>
+  </footer>
+
+  <script src="/setup-2fa.js" defer></script>
+</body>
+</html>
