@@ -4,7 +4,7 @@ import { createHmac, createHash, randomBytes } from "node:crypto";
 import { Database } from "bun:sqlite";
 
 const PORT = Number(process.env.PORT) || 3000;
-const PUBLIC_DIR = join(import.meta.dir, "public");
+const PUBLIC_DIR = import.meta.dir;
 const USER_AGENT = "SongGenreFinder/1.0";
 
 type GenreInfo = {
@@ -2785,6 +2785,16 @@ async function handleRequest(req: Request, url: URL): Promise<Response> {
       try {
         pathname = decodeURIComponent(url.pathname);
       } catch {
+        return new Response("Not found", { status: 404 });
+      }
+      // Site files sit at the repository root, next to the server code and data.
+      // Never serve the server code, database, logs, or dotfiles as static files.
+      const lowerPath = pathname.toLowerCase();
+      if (
+        lowerPath.startsWith("/.") ||
+        /^\/(data|node_modules)(\/|$)/.test(lowerPath) ||
+        /^\/(server\.ts|package\.json|start\.cmd)(\/|$)/.test(lowerPath)
+      ) {
         return new Response("Not found", { status: 404 });
       }
       const filePath = resolve(PUBLIC_DIR, "." + normalize(pathname));
