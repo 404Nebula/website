@@ -130,10 +130,7 @@
           <h2>Cookies</h2>
           <p class="panel-sub">Cookies save your search results on this device. We do not share this data with any vendor.</p>
           <p class="status-line">Status: <strong id="cookie-status">No choice made yet</strong></p>
-          <div class="cookie-settings-actions">
-            <button id="settings-cookie-accept" class="primary-btn small-btn" type="button">Accept cookies</button>
-            <button id="settings-cookie-decline" class="ghost-btn" type="button">Decline cookies</button>
-          </div>
+          <p class="panel-sub">To change your choice, use the cookie notice at the bottom of the page.</p>
           <div class="form-actions">
             <button id="clear-saved" class="danger-btn" type="button">Clear saved searches</button>
             <button id="show-cookie-notice" class="ghost-btn" type="button">Show cookie notice</button>
@@ -157,12 +154,14 @@
 
   <aside id="cookie-banner" class="cookie-banner" role="dialog" aria-labelledby="cookie-title" aria-describedby="cookie-text" hidden>
     <div class="cookie-inner">
-      <h2 id="cookie-title">This website saves cookies</h2>
-      <p id="cookie-text">
-        This website saves cookies. It uses them only to save your search results on this device.
-        It does not share this data with any vendor. The saved searches stay in the cookie until you clear them or the cookie expires after one year.
-        If you choose Decline, the website saves no cookies and your searches are not saved.
-      </p>
+      <div class="cookie-copy">
+        <h2 id="cookie-title">This website saves cookies</h2>
+        <p id="cookie-text">
+          This website saves cookies. It uses them only to save your search results on this device.
+          It does not share this data with any vendor. The saved searches stay in the cookie until you clear them or the cookie expires after one year.
+          If you choose Decline, the website saves no cookies and your searches are not saved.
+        </p>
+      </div>
       <div class="cookie-actions">
         <button id="cookie-accept" class="primary-btn small-btn" type="button">Accept</button>
         <button id="cookie-decline" class="ghost-btn" type="button">Decline</button>

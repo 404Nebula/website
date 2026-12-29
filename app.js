@@ -216,14 +216,6 @@
 
   $("cookie-accept").addEventListener("click", acceptCookies);
   $("cookie-decline").addEventListener("click", declineCookies);
-  $("settings-cookie-accept").addEventListener("click", () => {
-    acceptCookies();
-    showToast("Cookies accepted.");
-  });
-  $("settings-cookie-decline").addEventListener("click", () => {
-    declineCookies();
-    showToast("Cookies declined. Saved searches cleared.");
-  });
   $("clear-saved").addEventListener("click", () => {
     clearSavedCookie();
     savedItems = [];
@@ -232,6 +224,8 @@
   });
   $("show-cookie-notice").addEventListener("click", () => {
     banner.hidden = false;
+    const msg = $("cookie-msg");
+    if (msg) msg.textContent = "";
   });
 
   // ---------- theme ----------
