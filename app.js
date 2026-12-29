@@ -14,7 +14,6 @@
   const results = $("results");
   const recsGrid = $("recs-grid");
   const recsSub = $("recs-sub");
-  const saveBtn = $("save-btn");
 
   const songArt = $("song-art");
   const songPlay = $("song-play");
@@ -26,9 +25,8 @@
   const genreRelated = $("genre-related");
   const genreDesc = $("genre-desc");
 
-  const greeting = $("user-greeting");
-  const logoutBtn = $("logout-btn");
   const toastEl = $("toast");
+  const banner = $("cookie-banner");
 
   let requestId = 0;
   let activeAudio = null;
@@ -36,10 +34,15 @@
   let loadingTimer = null;
   let toastTimer = null;
 
-  let currentUser = null;
+  const CONSENT_KEY = "sgf_consent";
+  const SEARCH_COOKIE = "sgf_searches";
+  const COOKIE_MAX_AGE = 365 * 24 * 60 * 60; // one year, in seconds
+  const MAX_SAVED = 25;
+  const MAX_COOKIE_CHARS = 3800;
+
   let savedItems = [];
   let lastResult = null;
-  let currentQuery = null; // { title, artist } that produced lastResult
+  let currentQuery = null;
 
   const FALLBACK_ART =
     "data:image/svg+xml," +
@@ -48,12 +51,6 @@
     );
 
   // ---------- small helpers ----------
-  function escapeHtml(value) {
-    return String(value == null ? "" : value).replace(/[&<>"']/g, (c) => {
-      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
-    });
-  }
-
   function safeHttpUrl(value) {
     try {
       const url = new URL(String(value || ""), location.origin);
@@ -69,26 +66,175 @@
     return safeHttpUrl(text);
   }
 
-  // Fetch wrapper for JSON APIs. Sends the session cookie and redirects on 401.
-  async function api(url, options = {}) {
-    const opts = { credentials: "same-origin", ...options };
-    if (opts.body && typeof opts.body !== "string") {
-      opts.body = JSON.stringify(opts.body);
-      opts.headers = { "Content-Type": "application/json", ...(opts.headers || {}) };
+  function formatDate(ms) {
+    try {
+      return new Date(ms).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+    } catch (e) {
+      return "";
     }
-    const res = await fetch(url, opts);
-    const data = await res.json().catch(() => ({}));
-    if (res.status === 401) {
-      location.replace("/");
-      throw new Error("Not logged in");
-    }
-    if (res.status === 403 && data && data.twoFactorSetupRequired) {
-      location.replace("/setup");
-      throw new Error("Two-factor setup required");
-    }
-    return { res, data };
   }
 
+  function showToast(message, isError) {
+    if (toastTimer) clearTimeout(toastTimer);
+    toastEl.textContent = message;
+    toastEl.classList.toggle("toast-error", !!isError);
+    toastEl.hidden = false;
+    toastTimer = setTimeout(() => {
+      toastEl.hidden = true;
+      toastTimer = null;
+    }, 3200);
+  }
+
+  // ---------- cookie consent and saved searches ----------
+  function getConsent() {
+    try {
+      const value = localStorage.getItem(CONSENT_KEY);
+      return value === "accepted" || value === "declined" ? value : "";
+    } catch (e) {
+      return "";
+    }
+  }
+
+  function setConsent(value) {
+    try {
+      localStorage.setItem(CONSENT_KEY, value);
+    } catch (e) {}
+    updateConsentUI();
+  }
+
+  function cookieAttrs(extra) {
+    const secure = location.protocol === "https:" ? "; Secure" : "";
+    return "; Path=/; SameSite=Lax" + secure + (extra || "");
+  }
+
+  function readSavedCookie() {
+    try {
+      const parts = document.cookie ? document.cookie.split("; ") : [];
+      for (const part of parts) {
+        const idx = part.indexOf("=");
+        if (idx < 0) continue;
+        if (part.slice(0, idx) !== SEARCH_COOKIE) continue;
+        const raw = decodeURIComponent(part.slice(idx + 1));
+        const data = JSON.parse(raw);
+        if (Array.isArray(data)) {
+          return data.filter((it) => it && typeof it.t === "string" && typeof it.a === "string");
+        }
+      }
+    } catch (e) {}
+    return [];
+  }
+
+  function writeSavedCookie(items) {
+    if (getConsent() !== "accepted") return false;
+    let list = items.slice(0, MAX_SAVED);
+    let value = "";
+    // Drop the oldest entries until the cookie fits the browser size limit.
+    while (list.length) {
+      value = encodeURIComponent(JSON.stringify(list));
+      if (value.length <= MAX_COOKIE_CHARS) break;
+      list = list.slice(0, -1);
+    }
+    try {
+      if (!list.length) {
+        document.cookie = SEARCH_COOKIE + "=" + cookieAttrs("; Max-Age=0");
+      } else {
+        document.cookie = SEARCH_COOKIE + "=" + value + cookieAttrs("; Max-Age=" + COOKIE_MAX_AGE);
+      }
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function clearSavedCookie() {
+    try {
+      document.cookie = SEARCH_COOKIE + "=" + cookieAttrs("; Max-Age=0");
+    } catch (e) {}
+  }
+
+  function queryKey(title, artist) {
+    return (title || "").trim().toLowerCase() + "|" + (artist || "").trim().toLowerCase();
+  }
+
+  function autoSaveResult(query, data) {
+    if (getConsent() !== "accepted") return;
+    const entry = {
+      t: query.title,
+      a: query.artist,
+      s: data.song.title,
+      r: data.song.artist,
+      g: data.genre.name,
+      art: data.song.artwork || "",
+      at: Date.now()
+    };
+    const key = queryKey(entry.t, entry.a);
+    const rest = savedItems.filter((it) => queryKey(it.t, it.a) !== key);
+    savedItems = [entry, ...rest].slice(0, MAX_SAVED);
+    writeSavedCookie(savedItems);
+    renderSaved();
+  }
+
+  function removeSaved(keyTitle, keyArtist) {
+    const key = queryKey(keyTitle, keyArtist);
+    savedItems = savedItems.filter((it) => queryKey(it.t, it.a) !== key);
+    writeSavedCookie(savedItems);
+    renderSaved();
+    showToast("Saved search removed.");
+  }
+
+  function updateConsentUI() {
+    const consent = getConsent();
+    const status = $("cookie-status");
+    if (status) {
+      status.textContent =
+        consent === "accepted"
+          ? "Accepted. Your searches are saved in a cookie."
+          : consent === "declined"
+            ? "Declined. No cookies are saved."
+            : "No choice made yet";
+    }
+    const clearBtn = $("clear-saved");
+    if (clearBtn) clearBtn.hidden = consent !== "accepted" || !savedItems.length;
+  }
+
+  function acceptCookies() {
+    setConsent("accepted");
+    savedItems = readSavedCookie();
+    banner.hidden = true;
+    $("cookie-msg").textContent = "Cookies accepted. Your searches are saved on this device.";
+    renderSaved();
+  }
+
+  function declineCookies() {
+    setConsent("declined");
+    clearSavedCookie();
+    savedItems = [];
+    banner.hidden = true;
+    $("cookie-msg").textContent = "Cookies declined. No cookies are saved and searches are not saved.";
+    renderSaved();
+  }
+
+  $("cookie-accept").addEventListener("click", acceptCookies);
+  $("cookie-decline").addEventListener("click", declineCookies);
+  $("settings-cookie-accept").addEventListener("click", () => {
+    acceptCookies();
+    showToast("Cookies accepted.");
+  });
+  $("settings-cookie-decline").addEventListener("click", () => {
+    declineCookies();
+    showToast("Cookies declined. Saved searches cleared.");
+  });
+  $("clear-saved").addEventListener("click", () => {
+    clearSavedCookie();
+    savedItems = [];
+    renderSaved();
+    showToast("Saved searches cleared.");
+  });
+  $("show-cookie-notice").addEventListener("click", () => {
+    banner.hidden = false;
+  });
+
+  // ---------- theme ----------
   function applyTheme(theme) {
     const next = theme === "dark" ? "dark" : "light";
     document.documentElement.dataset.theme = next;
@@ -102,16 +248,11 @@
     });
   }
 
-  function showToast(message, isError) {
-    if (toastTimer) clearTimeout(toastTimer);
-    toastEl.textContent = message;
-    toastEl.classList.toggle("toast-error", !!isError);
-    toastEl.hidden = false;
-    toastTimer = setTimeout(() => {
-      toastEl.hidden = true;
-      toastTimer = null;
-    }, 3200);
-  }
+  document.querySelectorAll(".theme-choice").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      applyTheme(btn.dataset.themeChoice === "dark" ? "dark" : "light");
+    });
+  });
 
   // ---------- audio playback ----------
   function setButtonState(btn, playing) {
@@ -353,8 +494,8 @@
       if (active) btn.setAttribute("aria-current", "page");
       else btn.removeAttribute("aria-current");
     });
-    if (name === "saved") loadSaved();
-    if (name === "settings") fillSettings();
+    if (name === "saved") renderSaved();
+    if (name === "settings") updateConsentUI();
     window.scrollTo({ top: 0, behavior: "auto" });
   }
 
@@ -363,61 +504,31 @@
   });
 
   // ---------- saved searches ----------
-  function queryKey(title, artist) {
-    return (title || "").trim().toLowerCase() + "|" + (artist || "").trim().toLowerCase();
-  }
-
-  function isCurrentSaved() {
-    if (!currentQuery) return false;
-    const key = queryKey(currentQuery.title, currentQuery.artist);
-    return savedItems.some((item) => queryKey(item.queryTitle, item.queryArtist) === key);
-  }
-
-  function updateSaveButton() {
-    if (!lastResult || !currentQuery) {
-      saveBtn.hidden = true;
-      return;
-    }
-    saveBtn.hidden = false;
-    const saved = isCurrentSaved();
-    saveBtn.textContent = saved ? "Saved ✓" : "Save result";
-    saveBtn.disabled = saved;
-    saveBtn.classList.toggle("saved", saved);
-  }
-
-  async function refreshSaved() {
-    try {
-      const { res, data } = await api("/api/saved");
-      if (res.ok && Array.isArray(data.saved)) savedItems = data.saved;
-    } catch (err) {
-      // Keep the old list if the request fails.
-    }
-    updateSaveButton();
-    renderSaved();
-  }
-
-  async function loadSaved() {
-    await refreshSaved();
-  }
-
-  function formatDate(ms) {
-    try {
-      return new Date(ms).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
-    } catch (e) {
-      return "";
-    }
-  }
-
   function renderSaved() {
     const list = $("saved-list");
     const empty = $("saved-empty");
     if (!list) return;
     list.innerHTML = "";
+
+    const consent = getConsent();
+    if (consent !== "accepted") {
+      empty.hidden = false;
+      empty.textContent =
+        consent === "declined"
+          ? "Cookie saving is off. You chose not to save cookies, so your searches are not saved. You can change this in Settings."
+          : "No saved searches yet. Accept cookies to save your search results on this device.";
+      updateConsentUI();
+      return;
+    }
+
     if (!savedItems.length) {
       empty.hidden = false;
+      empty.textContent = "No saved searches yet. Your searches are saved here automatically.";
+      updateConsentUI();
       return;
     }
     empty.hidden = true;
+
     const frag = document.createDocumentFragment();
     savedItems.forEach((item) => {
       const card = document.createElement("article");
@@ -425,9 +536,8 @@
 
       const img = document.createElement("img");
       img.className = "saved-art";
-      img.alt = "Cover art for " + item.title + " by " + item.artist;
-      const artwork = item.result && item.result.song && item.result.song.artwork;
-      img.src = safeImageUrl(artwork) || FALLBACK_ART;
+      img.alt = "Cover art for " + (item.s || item.t) + " by " + (item.r || item.a);
+      img.src = safeImageUrl(item.art) || FALLBACK_ART;
       img.onerror = () => {
         img.onerror = null;
         img.src = FALLBACK_ART;
@@ -438,15 +548,15 @@
 
       const h3 = document.createElement("h3");
       h3.className = "saved-title";
-      h3.textContent = item.title;
+      h3.textContent = item.s || item.t;
 
       const artist = document.createElement("p");
       artist.className = "saved-artist";
-      artist.textContent = item.artist;
+      artist.textContent = item.r || item.a;
 
       const meta = document.createElement("p");
       meta.className = "saved-meta";
-      meta.textContent = (item.genre || "") + " · Saved " + formatDate(item.savedAt);
+      meta.textContent = (item.g || "") + " · Saved " + formatDate(item.at);
 
       info.appendChild(h3);
       info.appendChild(artist);
@@ -465,7 +575,7 @@
       removeBtn.type = "button";
       removeBtn.className = "ghost-btn";
       removeBtn.textContent = "Remove";
-      removeBtn.addEventListener("click", () => removeSaved(item.id));
+      removeBtn.addEventListener("click", () => removeSaved(item.t, item.a));
 
       actions.appendChild(openBtn);
       actions.appendChild(removeBtn);
@@ -476,281 +586,18 @@
       frag.appendChild(card);
     });
     list.appendChild(frag);
+    updateConsentUI();
   }
 
   function openSaved(item) {
-    if (!item.result) return;
-    lastResult = item.result;
-    currentQuery = { title: item.queryTitle, artist: item.queryArtist };
-    titleInput.value = item.queryTitle;
-    artistInput.value = item.queryArtist;
+    titleInput.value = item.t || "";
+    artistInput.value = item.a || "";
     clearError();
-    renderSong(item.result);
-    updateSaveButton();
     showView("search");
-    results.scrollIntoView({ behavior: "auto", block: "start" });
+    form.requestSubmit();
   }
 
-  async function removeSaved(id) {
-    try {
-      const { res, data } = await api("/api/saved/" + id, { method: "DELETE" });
-      if (!res.ok) {
-        showToast(data.error || "Could not remove the saved search.", true);
-        return;
-      }
-      await refreshSaved();
-      showToast("Saved search removed.");
-    } catch (err) {
-      showToast("Could not remove the saved search.", true);
-    }
-  }
-
-  saveBtn.addEventListener("click", async () => {
-    if (!currentQuery || !lastResult) return;
-    saveBtn.disabled = true;
-    saveBtn.textContent = "Saving…";
-    try {
-      const { res, data } = await api("/api/saved", {
-        method: "POST",
-        body: { title: currentQuery.title, artist: currentQuery.artist }
-      });
-      if (!res.ok) {
-        showToast(data.error || "Could not save this result.", true);
-        updateSaveButton();
-        return;
-      }
-      await refreshSaved();
-      showToast("Saved to your list.");
-    } catch (err) {
-      showToast("Could not save this result.", true);
-      updateSaveButton();
-    }
-  });
-
-  // ---------- settings ----------
-  function setMsg(key, text, ok) {
-    const el = document.querySelector('[data-msg-for="' + key + '"]');
-    if (!el) return;
-    el.textContent = text || "";
-    el.classList.toggle("msg-ok", !!ok);
-    el.classList.toggle("msg-error", ok === false);
-  }
-
-  function updateGreeting() {
-    if (!currentUser) return;
-    const first = currentUser.firstName || currentUser.username;
-    greeting.textContent = "Hi, " + first;
-  }
-
-  function updateTwoFaUI() {
-    const on = !!(currentUser && currentUser.twoFactorEnabled);
-    $("twofa-status").textContent = on ? "On" : "Off";
-    $("twofa-off").hidden = on;
-    $("twofa-disable-form").hidden = !on;
-    if (on) {
-      $("twofa-setup").hidden = true;
-      $("twofa-start").hidden = false;
-    }
-  }
-
-  function fillSettings() {
-    if (!currentUser) return;
-    $("set-first").value = currentUser.firstName || "";
-    $("set-last").value = currentUser.lastName || "";
-    const usernameInput = $("set-username");
-    usernameInput.value = "";
-    usernameInput.placeholder = "Current: " + currentUser.username;
-    updateTwoFaUI();
-    applyTheme(currentUser.theme);
-  }
-
-  function setUser(user) {
-    currentUser = user;
-    updateGreeting();
-    updateTwoFaUI();
-    applyTheme(user.theme);
-  }
-
-  $("profile-form").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    setMsg("profile-form", "");
-    const firstName = $("set-first").value.trim();
-    const lastName = $("set-last").value.trim();
-    if (!firstName || !lastName) {
-      setMsg("profile-form", "Enter your first name and last name.", false);
-      return;
-    }
-    try {
-      const { res, data } = await api("/api/account", { method: "PATCH", body: { firstName, lastName } });
-      if (!res.ok) {
-        setMsg("profile-form", data.error || "Could not save your name.", false);
-        return;
-      }
-      setUser(data.user);
-      setMsg("profile-form", "Name saved.", true);
-    } catch (err) {
-      setMsg("profile-form", "Could not reach the server.", false);
-    }
-  });
-
-  $("username-form").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    setMsg("username-form", "");
-    const username = $("set-username").value.trim();
-    const currentPassword = $("set-username-password").value;
-    if (!username) {
-      setMsg("username-form", "Enter a new username.", false);
-      return;
-    }
-    if (!currentPassword) {
-      setMsg("username-form", "Enter your current password.", false);
-      return;
-    }
-    try {
-      const { res, data } = await api("/api/account", { method: "PATCH", body: { username, currentPassword } });
-      if (!res.ok) {
-        setMsg("username-form", data.error || "Could not change the username.", false);
-        return;
-      }
-      setUser(data.user);
-      $("set-username").value = "";
-      $("set-username").placeholder = "Current: " + data.user.username;
-      $("set-username-password").value = "";
-      setMsg("username-form", "Username changed.", true);
-    } catch (err) {
-      setMsg("username-form", "Could not reach the server.", false);
-    }
-  });
-
-  $("password-form").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    setMsg("password-form", "");
-    const currentPassword = $("set-current-password").value;
-    const newPassword = $("set-new-password").value;
-    if (!currentPassword) {
-      setMsg("password-form", "Enter your current password.", false);
-      return;
-    }
-    if (newPassword.length < 8) {
-      setMsg("password-form", "Use a new password with at least 8 characters.", false);
-      return;
-    }
-    try {
-      const { res, data } = await api("/api/account", {
-        method: "PATCH",
-        body: { currentPassword, newPassword }
-      });
-      if (!res.ok) {
-        setMsg("password-form", data.error || "Could not change the password.", false);
-        return;
-      }
-      $("set-current-password").value = "";
-      $("set-new-password").value = "";
-      setMsg("password-form", "Password changed.", true);
-    } catch (err) {
-      setMsg("password-form", "Could not reach the server.", false);
-    }
-  });
-
-  // 2FA setup
-  $("twofa-start").addEventListener("click", async () => {
-    setMsg("twofa", "");
-    try {
-      const { res, data } = await api("/api/account/2fa/setup", { method: "POST" });
-      if (!res.ok) {
-        setMsg("twofa", data.error || "Could not start the setup.", false);
-        return;
-      }
-      $("twofa-key").textContent = data.secret;
-      $("twofa-qr").src = data.qrDataUrl || "";
-      $("twofa-qr").hidden = !data.qrDataUrl;
-      $("twofa-link").href = data.otpauthUri;
-      $("twofa-code").value = "";
-      $("twofa-setup").hidden = false;
-      $("twofa-start").hidden = true;
-      $("twofa-code").focus();
-    } catch (err) {
-      setMsg("twofa", "Could not reach the server.", false);
-    }
-  });
-
-  $("twofa-cancel").addEventListener("click", () => {
-    $("twofa-setup").hidden = true;
-    $("twofa-start").hidden = false;
-    $("twofa-key").textContent = "";
-    $("twofa-qr").removeAttribute("src");
-    $("twofa-qr").hidden = true;
-    $("twofa-link").removeAttribute("href");
-    $("twofa-code").value = "";
-    setMsg("twofa", "");
-  });
-
-  $("twofa-enable").addEventListener("click", async () => {
-    setMsg("twofa", "");
-    const code = $("twofa-code").value.trim();
-    if (!/^\d{6}$/.test(code)) {
-      setMsg("twofa", "Enter the 6-digit code from your app.", false);
-      $("twofa-code").focus();
-      return;
-    }
-    try {
-      const { res, data } = await api("/api/account/2fa/enable", { method: "POST", body: { code } });
-      if (!res.ok) {
-        setMsg("twofa", data.error || "Could not turn on two-factor authentication.", false);
-        return;
-      }
-      setUser(data.user);
-      $("twofa-key").textContent = "";
-      $("twofa-qr").removeAttribute("src");
-      $("twofa-qr").hidden = true;
-      $("twofa-link").removeAttribute("href");
-      $("twofa-code").value = "";
-      setMsg("twofa", "Two-factor authentication is on.", true);
-    } catch (err) {
-      setMsg("twofa", "Could not reach the server.", false);
-    }
-  });
-
-  $("twofa-disable-form").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    setMsg("twofa", "");
-    const password = $("twofa-password").value;
-    if (!password) {
-      setMsg("twofa", "Enter your current password.", false);
-      return;
-    }
-    try {
-      const { res, data } = await api("/api/account/2fa/disable", { method: "POST", body: { password } });
-      if (!res.ok) {
-        setMsg("twofa", data.error || "Could not turn off two-factor authentication.", false);
-        return;
-      }
-      setUser(data.user);
-      $("twofa-password").value = "";
-      setMsg("twofa", "Two-factor authentication is off.", true);
-    } catch (err) {
-      setMsg("twofa", "Could not reach the server.", false);
-    }
-  });
-
-  // Theme switch
-  document.querySelectorAll(".theme-choice").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const choice = btn.dataset.themeChoice === "dark" ? "dark" : "light";
-      applyTheme(choice);
-      if (currentUser) currentUser.theme = choice;
-      setMsg("theme", "");
-      try {
-        const { res, data } = await api("/api/account", { method: "PATCH", body: { theme: choice } });
-        if (res.ok && data.user) currentUser = data.user;
-        else setMsg("theme", data.error || "Could not save the theme.", false);
-      } catch (err) {
-        setMsg("theme", "Could not save the theme.", false);
-      }
-    });
-  });
-
-  // ---------- submit ----------
+  // ---------- lookup ----------
   async function submitLookup() {
     const title = titleInput.value.trim();
     const artist = artistInput.value.trim();
@@ -768,39 +615,32 @@
     submitBtn.disabled = true;
     btnLabel.textContent = "Searching…";
     loadingText.textContent = "Looking up \u201C" + title + "\u201D by " + artist + "…";
-    // Show the loader only if the request takes a moment, to avoid flicker.
     loadingTimer = setTimeout(() => {
       if (id === requestId) setLoading(true);
     }, 180);
 
     try {
-      const res = await fetch(
-        "/api/analyze?title=" + encodeURIComponent(title) + "&artist=" + encodeURIComponent(artist),
-        { credentials: "same-origin" }
-      );
-      if (res.status === 401) {
-        location.replace("/");
-        return;
-      }
-      const data = await res.json().catch(() => ({}));
+      const result = await window.analyzeSong(title, artist);
       if (id !== requestId) return;
 
-      if (!res.ok) {
-        if (res.status === 404) {
-          showError(data.error || "No song found. Check the spelling and try again.", data.suggestion || null);
+      if (!result || result.status !== 200) {
+        const body = (result && result.body) || {};
+        if (result && result.status === 404) {
+          showError(body.error || "No song found. Check the spelling and try again.", body.suggestion || null);
         } else {
-          showError(data.error || "Something went wrong. Please try again.");
+          showError(body.error || "Something went wrong. Please try again.");
         }
         return;
       }
-      lastResult = data;
+
+      lastResult = result.body;
       currentQuery = { title, artist };
-      renderSong(data);
-      updateSaveButton();
+      renderSong(lastResult);
+      autoSaveResult(currentQuery, lastResult);
       results.scrollIntoView({ behavior: "smooth", block: "start" });
     } catch (err) {
       if (id !== requestId) return;
-      showError("Could not reach the server. Check your connection and try again.");
+      showError("Could not complete the search. Check your connection and try again.");
     } finally {
       if (id === requestId) {
         setLoading(false);
@@ -829,34 +669,15 @@
     });
   });
 
-  logoutBtn.addEventListener("click", async () => {
-    try {
-      await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" });
-    } catch (err) {
-      // Go to the login page anyway; the session cookie will just stay until it expires.
-    }
-    location.replace("/");
-  });
-
   // ---------- start ----------
-  async function init() {
-    try {
-      const res = await fetch("/api/auth/me", { credentials: "same-origin" });
-      if (!res.ok) {
-        location.replace("/");
-        return;
-      }
-      const data = await res.json();
-      if (data.user && data.user.twoFactorSetupRequired) {
-        location.replace("/setup");
-        return;
-      }
-      setUser(data.user);
-      await refreshSaved();
-      showView("search");
-    } catch (err) {
-      location.replace("/");
-    }
+  function init() {
+    const consent = getConsent();
+    savedItems = consent === "accepted" ? readSavedCookie() : [];
+    banner.hidden = !!consent;
+    applyTheme(document.documentElement.dataset.theme || "light");
+    updateConsentUI();
+    renderSaved();
+    showView("search");
   }
   init();
 })();

@@ -1334,3 +1334,53 @@ main {
     display: none;
   }
 }
+
+/* ---------- cookie notice ---------- */
+.cookie-banner {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 60;
+  padding: 16px;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+.cookie-banner[hidden] {
+  display: none;
+}
+.cookie-inner {
+  pointer-events: auto;
+  width: 100%;
+  max-width: 860px;
+  padding: 20px 24px;
+  border-radius: 16px;
+  background: var(--surface, #ffffff);
+  color: var(--ink, #1a1730);
+  border: 1px solid var(--line, #e4e0f4);
+  box-shadow: 0 18px 40px rgba(20, 12, 60, 0.18);
+}
+.cookie-inner h2 {
+  margin: 0 0 8px;
+  font-size: 1.05rem;
+}
+.cookie-inner p {
+  margin: 0 0 14px;
+  font-size: 0.92rem;
+  line-height: 1.5;
+}
+.cookie-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.cookie-settings-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+body:has(.cookie-banner:not([hidden])) .site-footer {
+  padding-bottom: 190px;
+}
